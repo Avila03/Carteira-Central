@@ -165,7 +165,8 @@ body { min-height: 100dvh; }
 .cc-theme .cc-dia .pontos i { width: 5px; height: 5px; border-radius: 50%; background: var(--cc-gold); }
 .cc-theme .cc-dia .pontos i.entra { background: var(--cc-currency); }
 .cc-theme .cc-mes-nav { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.cc-theme .cc-mes-nav strong { font-size: 16px; text-transform: capitalize; }
+.cc-theme .cc-mes-nav strong { font-size: 16px; }
+.cc-theme .cc-mes-nav strong::first-letter { text-transform: uppercase; }
 
 /* Busca */
 .cc-theme .cc-busca { position: relative; margin-bottom: 12px; }
@@ -341,3 +342,4 @@ body { min-height: 100dvh; }
 .cc-theme .cc-logo-desenho { display: block; padding: 0; overflow: hidden; background: transparent !important; border: 0 !important; }
 .cc-theme .cc-logo-desenho svg { display: block; width: 100%; height: 100%; }
 .cc-theme .cc-logo-desenho.redondo { border-radius: 50%; }
+.cc-theme .cc-saldo-mes { margin-bottom: 12px; }

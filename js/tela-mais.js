@@ -196,19 +196,28 @@ function pendenciasAcertos(filtroPessoa) {
 // Itens que caem num mês; no mês atual entram também os atrasados
 function doMes(itens, mes, atual) { return itens.filter((i) => (i.vencimento ? mesDe(i.vencimento) === mes || (mes === atual && mesDe(i.vencimento) < atual) : mes === atual)); }
 const somaDir = (itens, dir) => itens.filter((i) => i.a.direcao === dir).reduce((s, i) => s + i.valor, 0);
-function blocoMeses(itens, mes, rotaBase) {
+// Mês com a primeira letra maiúscula: "Dezembro de 2026"
+const nomeMes = (m) => mesLongo(m).replace(/^./, (c) => c.toUpperCase());
+// Saldo do mês: positivo = você recebe; negativo = você paga
+const saldoMes = (x) => somaDir(x, "me_deve") - somaDir(x, "eu_devo");
+const textoSaldo = (v) => (v > 0 ? "Você recebe" : v < 0 ? "Você paga" : "Zerado");
+function blocoMeses(itens, mes, rotaBase, umaPessoa = false) {
   const h = hoje(), atual = mesDe(h);
   const anterior = mesDe(somaMeses(mes + "-15", -1)), seguinte = mesDe(somaMeses(mes + "-15", 1));
   const sel = doMes(itens, mes, atual).sort((x, y) => (x.vencimento || "0").localeCompare(y.vencimento || "0"));
   const prox = Array.from({ length: 6 }, (_, i) => mesDe(somaMeses(atual + "-15", i)));
   const sep = rotaBase.includes("?") ? "&" : "?";
+  const liq = saldoMes(sel);
   return `${secao("Por mês")}
-  <div class="cc-mes-nav"><button type="button" class="cc-icon-button" data-acao="ir" data-rota="${rotaBase}${sep}mes=${anterior}" aria-label="Mês anterior">${icone("chevron-left")}</button><strong>${mesLongo(mes)}</strong><button type="button" class="cc-icon-button" data-acao="ir" data-rota="${rotaBase}${sep}mes=${seguinte}" aria-label="Próximo mês">${icone("chevron-right")}</button></div>
-  <div class="cc-grade2"><div class="cc-stat"><span>Você paga no mês</span><strong class="cc-num">${dinheiro(somaDir(sel, "eu_devo"))}</strong></div><div class="cc-stat cc-areceber"><span>Você recebe no mês</span><strong class="cc-num">${dinheiro(somaDir(sel, "me_deve"))}</strong></div></div>
-  ${lista(sel.map((i) => linha({ esquerda: logo(null, pessoa(i.a.pessoa_id)?.nome, { redondo: true }), titulo: esc(i.a.descricao) + (!i.vencimento ? selo("Sem data", "previsto") : i.vencimento < h ? selo("Atrasado", "vencido") : ""), sub: `${esc(pessoa(i.a.pessoa_id)?.nome)} · ${i.a.direcao === "me_deve" ? "te paga" : "você paga"} · ${i.vencimento ? dataBR(i.vencimento) : "sem data, conta neste mês"}${i.total > 1 ? ` · parcela ${i.numero}/${i.total}` : ""}`, valor: dinheiro(i.valor), classeValor: i.a.direcao === "me_deve" ? "cc-pos" : "", acao: "ir", attrs: `data-rota="pessoa/${i.a.pessoa_id}"` })), "Nada vence neste mês.")}
+  <div class="cc-mes-nav"><button type="button" class="cc-icon-button" data-acao="ir" data-rota="${rotaBase}${sep}mes=${anterior}" aria-label="Mês anterior">${icone("chevron-left")}</button><strong>${nomeMes(mes)}</strong><button type="button" class="cc-icon-button" data-acao="ir" data-rota="${rotaBase}${sep}mes=${seguinte}" aria-label="Próximo mês">${icone("chevron-right")}</button></div>
+  <div class="cc-stat cc-saldo-mes${liq > 0 ? " cc-areceber" : ""}"><span>${textoSaldo(liq)} no mês</span><strong class="cc-num">${dinheiro(Math.abs(liq))}</strong></div>
+  ${lista(sel.map((i) => { const recebe = i.a.direcao === "me_deve"; return linha({
+    esquerda: umaPessoa ? "" : logo(null, pessoa(i.a.pessoa_id)?.nome, { redondo: true }),
+    titulo: esc(i.a.descricao) + (!i.vencimento ? selo("Sem data", "previsto") : i.vencimento < h ? selo("Atrasado", "vencido") : ""),
+    sub: [umaPessoa ? "" : esc(pessoa(i.a.pessoa_id)?.nome), i.vencimento ? dataCurta(i.vencimento) : "sem data", i.total > 1 ? `${i.numero}/${i.total}` : ""].filter(Boolean).join(" · "),
+    valor: (recebe ? "+" : "−") + dinheiro(i.valor), classeValor: recebe ? "cc-pos" : "", acao: "ir", attrs: `data-rota="pessoa/${i.a.pessoa_id}"` }); }), "Nada vence neste mês.")}
   ${secao("Próximos 6 meses")}
-  ${lista(prox.map((m) => { const x = doMes(itens, m, atual); const pg = somaDir(x, "eu_devo"), rc = somaDir(x, "me_deve"); return linha({ titulo: mesLongo(m).replace(/^./, (c) => c.toUpperCase()), sub: `paga ${dinheiro(pg)} · recebe ${dinheiro(rc)}`, valor: dinheiro(rc - pg, { sinal: true }), classeValor: rc - pg > 0 ? "cc-pos" : "", acao: "ir", attrs: `data-rota="${rotaBase}${sep}mes=${m}"` }); }))}
-  ${itens.some((i) => !i.vencimento) ? `<p class="cc-small" style="margin-top:8px">Dívidas sem data contam no mês atual até você definir um vencimento (toque na pessoa › Editar ou definir data).</p>` : ""}`;
+  ${lista(prox.map((m) => [m, saldoMes(doMes(itens, m, atual))]).filter(([, v]) => v).map(([m, v]) => linha({ titulo: nomeMes(m), sub: textoSaldo(v), valor: dinheiro(Math.abs(v)), classeValor: v > 0 ? "cc-pos" : "", acao: "ir", attrs: `data-rota="${rotaBase}${sep}mes=${m}"` })), "Nada a acertar nos próximos meses.")}`;
 }
 export function telaAcertos(q = {}) {
   const d = estado.d;
@@ -248,8 +257,8 @@ export function telaPessoa(id, q = {}) {
   };
   return `${titulo("Pessoa", p.nome, "acertos")}
   ${p.contato || p.observacoes ? `<p class="cc-small" style="margin-bottom:10px">${[p.contato, p.observacoes].filter(Boolean).map(esc).join(" · ")}</p>` : ""}
-  <div class="cc-hero"><span class="cc-hero-label">${s > 0 ? `${esc(p.nome)} te deve` : s < 0 ? `Você deve a ${esc(p.nome)}` : "Sem pendências"}</span><strong class="cc-amount">${dinheiro(Math.abs(s))}</strong><span class="cc-small">O que te devem não entra no disponível.</span></div>
-  ${acertos.some((a) => a.situacao === "aberto") ? blocoMeses(pendenciasAcertos(id), /^\d{4}-\d{2}$/.test(q.mes || "") ? q.mes : mesDe(h), `pessoa/${id}`) + secao("Acertos em aberto") : ""}
+  <div class="cc-hero"><span class="cc-hero-label">${s > 0 ? `${esc(p.nome)} te deve` : s < 0 ? `Você deve a ${esc(p.nome)}` : "Sem pendências"}</span><strong class="cc-amount">${dinheiro(Math.abs(s))}</strong>${s ? `<span class="cc-small">${s > 0 ? "Fica fora do disponível." : "Entra nos seus compromissos."}</span>` : ""}</div>
+  ${acertos.some((a) => a.situacao === "aberto") ? blocoMeses(pendenciasAcertos(id), /^\d{4}-\d{2}$/.test(q.mes || "") ? q.mes : mesDe(h), `pessoa/${id}`, true) + secao("Acertos em aberto") : ""}
   ${acertos.filter((a) => a.situacao === "aberto").map(bloco).join("") || lista([], "Nenhum acerto em aberto.")}
   ${acertos.some((a) => a.situacao !== "aberto") ? secao("Quitados") + acertos.filter((a) => a.situacao !== "aberto").map(bloco).join("") : ""}
   <div class="cc-acoes"><button type="button" class="cc-secundario" data-acao="novo-acerto" data-pessoa="${p.id}">${icone("plus", 18)}Nova dívida ou empréstimo com ${esc(p.nome)}</button>
