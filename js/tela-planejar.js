@@ -1,6 +1,6 @@
 import { campoAnexos, salvarAnexosPendentes } from "./anexos.js";
 import { carimbar } from "./marca.js";
-import { estado, icone, dinheiro, dataBR, dataCurta, mesCurto, mesLongo, esc, hoje, titulo, secao, lista, linha, selo, segmento, campo, entradaValor, opcoes, erroForm, paraCentavos, abrirFolha, fecharFolha, avisar, confirmarDuplo, registrar, conta, categoria, logoCompromisso, logoBanco, marcaAnexo, dominioServico, pct } from "./base.js";
+import { estado, icone, dinheiro, dataBR, dataCurta, mesCurto, mesLongo, esc, hoje, titulo, secao, lista, linha, selo, segmento, campo, entradaValor, opcoes, erroForm, paraCentavos, abrirFolha, fecharFolha, avisar, confirmarDuplo, registrar, conta, categoria, logoCompromisso, logoBanco, marcaAnexo, logo, dominioServico, pct } from "./base.js";
 import { agenda, ocorrencias, somaDias, somaMeses, diasNoMes, faturasPrevistas, parcelasComSaldo, simularCompra, compromissoDaSimulacao, dividirIgual, ENTRADAS, resumoInicio, diffDias } from "./calculos.js";
 import { inserir, inserirVarios, atualizar, apagar } from "./dados.js";
 import { sb, pessoa as pessoaPor } from "./base.js";
@@ -20,13 +20,27 @@ export function eventos(d, de, ate, h) {
     for (const f of faturasPrevistas(c, d.lancamentos, d.compromissos, d.baixas, h, 13)) if (f.vencimento >= de && f.vencimento <= ate && f.total > 0) ev.push({ data: f.vencimento, titulo: `Fatura ${c.nome}`, valor: f.total, entrada: false, situacao: "previsto", esquerda: logoBanco(c.banco), rota: `cartoes/${c.id}` });
     for (const x of d.faturas.filter((y) => y.conta_id === c.id && y.vencimento >= de && y.vencimento <= ate && y.vencimento < h)) ev.push({ data: x.vencimento, titulo: `Fatura ${c.nome}`, valor: x.total_centavos, entrada: false, situacao: "pago", esquerda: logoBanco(c.banco), rota: `cartoes/${c.id}` });
   }
+  // Acertos com pessoas: um item por pessoa e por dia, com o saldo (o que ela te paga − o que você paga a ela)
+  const grupos = new Map();
   for (const a of d.acertos.filter((x) => x.situacao === "aberto")) {
-    const nome = d.pessoas.find((p) => p.id === a.pessoa_id)?.nome || "Pessoa";
-    for (const p of parcelasComSaldo(a, d.parcelas, d.pagamentos)) if (p.vencimento >= de && p.vencimento <= ate) ev.push({ data: p.vencimento, titulo: `${nome} · ${a.descricao} (${p.numero})`, valor: p.restante_centavos || p.valor_centavos, entrada: a.direcao === "me_deve", situacao: p.restante_centavos === 0 ? (a.direcao === "me_deve" ? "recebido" : "pago") : p.vencimento < h ? (a.direcao === "me_deve" ? "atrasado" : "vencido") : "previsto", esquerda: `<span class="cc-ic">${icone("users", 18)}</span>`, rota: `pessoa/${a.pessoa_id}` });
+    for (const p of parcelasComSaldo(a, d.parcelas, d.pagamentos)) {
+      if (p.vencimento < de || p.vencimento > ate || !p.restante_centavos) continue;
+      const k = `${a.pessoa_id}|${p.vencimento}`;
+      const g = grupos.get(k) || { pessoa: a.pessoa_id, data: p.vencimento, saldo: 0, n: 0 };
+      g.saldo += a.direcao === "me_deve" ? p.restante_centavos : -p.restante_centavos; g.n++;
+      grupos.set(k, g);
+    }
+  }
+  for (const g of grupos.values()) {
+    if (!g.saldo) continue;
+    const entrada = g.saldo > 0;
+    ev.push({ data: g.data, titulo: d.pessoas.find((x) => x.id === g.pessoa)?.nome || "Pessoa", valor: Math.abs(g.saldo), entrada,
+      situacao: g.data < h ? (entrada ? "atrasado" : "vencido") : "previsto", detalhe: entrada ? "te paga" : "você paga",
+      esquerda: logo(null, d.pessoas.find((x) => x.id === g.pessoa)?.nome, { redondo: true }), rota: `pessoa/${g.pessoa}` });
   }
   return ev.sort((a, b) => (a.data < b.data ? -1 : 1));
 }
-const linhaEvento = (e) => linha({ esquerda: e.esquerda, titulo: esc(e.titulo), sub: `${dataBR(e.data)}${e.cartao ? " · no cartão" : ""}${selo(nomeSituacao[e.situacao] || e.situacao, e.situacao)}`, valor: dinheiro(e.entrada ? e.valor : -e.valor, { sinal: e.entrada }), classeValor: e.entrada ? "cc-pos" : "", acao: "ir", attrs: `data-rota="${e.rota}"` });
+const linhaEvento = (e) => linha({ esquerda: e.esquerda, titulo: esc(e.titulo), sub: `${dataBR(e.data)}${e.cartao ? " · no cartão" : ""}${e.detalhe ? " · " + e.detalhe : ""}${selo(nomeSituacao[e.situacao] || e.situacao, e.situacao)}`, valor: dinheiro(e.entrada ? e.valor : -e.valor, { sinal: e.entrada }), classeValor: e.entrada ? "cc-pos" : "", acao: "ir", attrs: `data-rota="${e.rota}"` });
 
 // ---------- Planejar ----------
 export function telaPlanejar(q) {
