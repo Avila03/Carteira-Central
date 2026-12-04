@@ -210,7 +210,8 @@ function blocoMeses(itens, mes, rotaBase, umaPessoa = false) {
   const liq = saldoMes(sel);
   return `${secao("Por mês")}
   <div class="cc-mes-nav"><button type="button" class="cc-icon-button" data-acao="ir" data-rota="${rotaBase}${sep}mes=${anterior}" aria-label="Mês anterior">${icone("chevron-left")}</button><strong>${nomeMes(mes)}</strong><button type="button" class="cc-icon-button" data-acao="ir" data-rota="${rotaBase}${sep}mes=${seguinte}" aria-label="Próximo mês">${icone("chevron-right")}</button></div>
-  <div class="cc-stat cc-saldo-mes${liq > 0 ? " cc-areceber" : ""}"><span>${textoSaldo(liq)} no mês</span><strong class="cc-num">${dinheiro(Math.abs(liq))}</strong></div>
+  <div class="cc-stat cc-saldo-mes${liq > 0 ? " cc-areceber" : ""}"><span>${textoSaldo(liq)} no mês</span><strong class="cc-num">${dinheiro(Math.abs(liq))}</strong>
+    ${sel.length ? `<button type="button" class="cc-primary" style="margin:12px 0 0" data-acao="acertar-mes" data-mes="${mes}" data-pessoa="${umaPessoa ? sel[0].a.pessoa_id : ""}">${icone("check", 18)}${umaPessoa ? `${liq > 0 ? "Receber" : liq < 0 ? "Pagar" : "Acertar"} ${dinheiro(Math.abs(liq))} de ${nomeMes(mes).split(" ")[0].toLowerCase()}` : "Acertar este mês"}</button>` : ""}</div>
   ${lista(sel.map((i) => { const recebe = i.a.direcao === "me_deve"; return linha({
     esquerda: umaPessoa ? "" : logo(null, pessoa(i.a.pessoa_id)?.nome, { redondo: true }),
     titulo: esc(i.a.descricao) + (!i.vencimento ? selo("Sem data", "previsto") : i.vencimento < h ? selo("Atrasado", "vencido") : ""),
@@ -345,6 +346,43 @@ function formPagamento(a) {
     await salvarAnexosPendentes("pagamento", pg.id);
     if (v === r) await atualizar("acertos", a.id, { situacao: "quitado" });
     fecharFolha(); if (v === r) carimbar("Quitado"); else avisar("Pagamento parcial registrado."); await recarregar();
+  });
+}
+// Acerta de uma vez tudo o que vence no mês (com uma pessoa, ou com todas): cada parcela recebe um pagamento do valor que falta
+function formAcertarMes(mes, pessoaId) {
+  const atual = mesDe(hoje());
+  const itens = doMes(pendenciasAcertos(pessoaId || null), mes, atual);
+  if (!itens.length) return avisar("Nada em aberto neste mês.");
+  const porPessoa = new Map();
+  for (const i of itens) { const g = porPessoa.get(i.a.pessoa_id) || []; g.push(i); porPessoa.set(i.a.pessoa_id, g); }
+  const blocos = [...porPessoa.entries()].map(([pid, xs]) => { const v = saldoMes(xs); return `<label class="cc-participante"><span><input type="checkbox" data-acerto-pessoa="${pid}" checked> ${esc(pessoa(pid)?.nome || "Pessoa")} <small class="cc-small">· ${xs.length} item(ns)</small></span><strong class="${v > 0 ? "cc-pos" : ""}">${v > 0 ? "recebe" : v < 0 ? "paga" : ""} ${dinheiro(Math.abs(v))}</strong></label>`; }).join("");
+  const f = abrirFolha(`Acertar ${nomeMes(mes).toLowerCase()}`, `<form novalidate>
+    <p class="cc-small" style="margin-bottom:10px">Cada parcela do mês é marcada como paga (o que você deve) ou recebida (o que te devem), pelo valor que falta.</p>
+    ${blocos}
+    <p id="acerto-total" style="margin:12px 0;font-size:18px"></p>
+    ${campo("Data do acerto", `<input type="date" name="data" value="${hoje()}">`)}
+    ${campoAnexos("pagamento", null)}
+    <div class="cc-acoes"><button class="cc-primary" type="submit">Confirmar acerto</button></div></form>`);
+  const form = f.querySelector("form");
+  const escolhidos = () => itens.filter((i) => f.querySelector(`[data-acerto-pessoa="${i.a.pessoa_id}"]`)?.checked);
+  const total = () => { const v = saldoMes(escolhidos()); f.querySelector("#acerto-total").innerHTML = `${textoSaldo(v)}: <strong>${dinheiro(Math.abs(v))}</strong>`; };
+  form.addEventListener("change", total); total();
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const xs = escolhidos();
+    if (!xs.length) return erroForm(form, "Marque pelo menos uma pessoa.");
+    const data = form.data.value || hoje();
+    const pgs = await inserirVarios("acerto_pagamentos", xs.map((i) => ({ acerto_id: i.a.id, data, valor_centavos: i.valor, observacoes: `Acerto de ${mesLongo(mes)}` })));
+    if (!pgs) return;
+    if (pgs[0]) await salvarAnexosPendentes("pagamento", pgs[0].id);
+    // Dívidas que zeraram viram quitadas
+    for (const id of new Set(xs.map((i) => i.a.id))) {
+      const a = estado.d.acertos.find((x) => x.id === id);
+      const pagoAntes = a.valor_total_centavos - restante(a);
+      const agora = pgs.filter((p) => p.acerto_id === id).reduce((s, p) => s + p.valor_centavos, 0);
+      if (pagoAntes + agora >= a.valor_total_centavos) await atualizar("acertos", id, { situacao: "quitado" });
+    }
+    fecharFolha(); carimbar(saldoMes(xs) > 0 ? "Recebido" : "Pago"); await recarregar();
   });
 }
 function detalheAcerto(a) {
@@ -750,6 +788,7 @@ registrar({
   "editar-conta": (el) => formConta(conta(el.dataset.id)),
   "arquivar-conta": async (el) => { if (!confirmarDuplo(el, "Toque de novo para arquivar")) return; if (await atualizar("contas", el.dataset.id, { arquivada: true })) { fecharFolha(); avisar("Conta arquivada."); await recarregar(); ir("contas"); } },
   "nova-pessoa": () => formPessoa(),
+  "acertar-mes": (el) => formAcertarMes(el.dataset.mes, el.dataset.pessoa || null),
   "editar-acerto": (el) => { const a = estado.d.acertos.find((x) => x.id === el.dataset.id); if (a) formAcerto(a.pessoa_id, a); },
   "editar-pessoa": (el) => formPessoa(null, pessoa(el.dataset.id)),
   "apagar-pessoa": async (el) => { if (!confirmarDuplo(el, "Toque de novo para apagar")) return; if (await apagar("pessoas", el.dataset.id)) { fecharFolha(); avisar("Pessoa apagada."); await recarregar(); ir("acertos"); } },
